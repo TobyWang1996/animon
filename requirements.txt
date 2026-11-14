@@ -1,0 +1,5 @@
+# Animon 文字模式核心依赖(语音模式见 requirements-voice.txt)
+openai>=1.0.0
+
+# 可选:让 API key 可写进项目内的 .env 文件(不装也能跑,只是不读 .env)
+python-dotenv>=1.0.0

@@ -1,0 +1,17 @@
+# Animon 真实语音模式额外依赖(stub 模式不需要)
+#
+# 安装:
+#   pip install -r requirements-voice.txt
+#
+# CosyVoice 需从源码安装(此处不能 pip install):
+#   git clone --recursive https://github.com/FunAudioLLM/CosyVoice
+#   cd CosyVoice
+#   按 README 装依赖 + 下载 pretrained_models/CosyVoice-300M-SFT/
+#
+# 验证:
+#   python animon.py --voice -c mianmian -u alice
+
+funasr>=1.0.0
+sounddevice>=0.4.6
+numpy>=1.24
+# torchaudio  (CosyVoice 已带,这里不重复装)

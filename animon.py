@@ -107,20 +107,7 @@ class Animon:
         else:
             self.effective_address = resolve_address(self.profile.preferred_address)
 
-        # F:启动时应用长期衰减(state + traits 同步)
-        days_idle, decay_deltas = self.state_layer.apply_decay_if_needed(
-            user_id, character_id,
-        )
-        if decay_deltas:
-            parts = [f"{_STATE_LABEL_ZH.get(k, k)}{'+' if v > 0 else ''}{v}"
-                     for k, v in decay_deltas.items()]
-            print(f"[距上次互动 {days_idle} 天 · 状态衰减: {' '.join(parts)}]")
-        if days_idle > 0:
-            removed = self.trait_layer.decay(user_id, character_id, days_idle)
-            if removed > 0:
-                print(f"[trait 衰减后清理 {removed} 条 confidence < 10 的倾向]")
-        if days_idle > 0:
-            print()
+        self._apply_idle_decay()
 
         self.inp_src = inp_src
         self.last_intent: Optional[IntentResult] = None
@@ -141,6 +128,22 @@ class Animon:
         self.TRAIT_CONSOLIDATE_EVERY_N_EXTRACTIONS = 10
         self._extractions_since_consolidate = 0
 
+    def _apply_idle_decay(self) -> None:
+        """在启动或恢复对话时同步结算 state 与 traits 的闲置衰减。"""
+        days_idle, decay_deltas = self.state_layer.apply_decay_if_needed(
+            self.user_id, self.character_id,
+        )
+        if decay_deltas:
+            parts = [f"{_STATE_LABEL_ZH.get(k, k)}{'+' if v > 0 else ''}{v}"
+                     for k, v in decay_deltas.items()]
+            print(f"[距上次互动 {days_idle} 天 · 状态衰减: {' '.join(parts)}]")
+        if days_idle > 0:
+            removed = self.trait_layer.decay(self.user_id, self.character_id, days_idle)
+            if removed > 0:
+                print(f"[trait 衰减后清理 {removed} 条 confidence < 10 的倾向]")
+        if days_idle > 0:
+            print()
+
     # ---- 单轮主回路 ----
     def run_turn(self, raw_text: str, persist: bool = True, on_defer=None) -> str:
         """主对话回路。
@@ -154,6 +157,8 @@ class Animon:
         这是 probe sandbox 的关键 — 让我们可以"读取角色行为"而不"改变它"。
         注:decision_layer 内 current_mood() 仍会落一条 mood 记录(可接受的副作用)。
         """
+        if persist:
+            self._apply_idle_decay()
         intent, character, decision, system_blocks, history, pre_user_block = \
             self._prepare_turn(raw_text)
 
@@ -394,6 +399,7 @@ class Animon:
         """流式主回路:逐 token yield 可朗读语音片段(已剔除【动作】);生成完毕后做与
         run_turn 相同的持久化 + 后台抽取。本轮 actions / 原始回复存到
         self._last_stream_actions / self._last_stream_raw 供调用方在流结束后读取。"""
+        self._apply_idle_decay()
         intent, character, decision, system_blocks, history, pre_user_block = \
             self._prepare_turn(raw_text)
 

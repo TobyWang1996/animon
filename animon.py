@@ -120,13 +120,9 @@ class Animon:
         # session 内累计轮数(用于"只在首轮注入 pending"等行为)
         self._turns_this_session = 0
 
-        # trait 自动抽取计数器:每 N 个用户 turn 触发一次
+        # 自动抽取/整合阈值;进度按 (user_id, character) 保存在数据库中。
         self.TRAIT_EXTRACT_EVERY_N = 10
-        self._user_turns_since_extract = 0
-
-        # trait 整合(合并语义重叠):每 N 次抽取后触发一次 = 每 N×10 用户 turn
         self.TRAIT_CONSOLIDATE_EVERY_N_EXTRACTIONS = 10
-        self._extractions_since_consolidate = 0
 
     def _apply_idle_decay(self) -> None:
         """在启动或恢复对话时同步结算 state 与 traits 的闲置衰减。"""
@@ -349,16 +345,11 @@ class Animon:
         # session 内轮数 +1
         self._turns_this_session += 1
 
-        # 性格漂移计数:触发判断同步算,真正抽取放后台
-        self._user_turns_since_extract += 1
-        do_trait_extract = self._user_turns_since_extract >= self.TRAIT_EXTRACT_EVERY_N
-        if do_trait_extract:
-            self._user_turns_since_extract = 0
-
         # —— 重活(后台):记忆抽取 / 性格抽取 / 里程碑反思 ——
         # 安全轮不抽长期事实:原始 turn 照常保存(近几轮上下文可见),
         # 但不沉淀成日后会被引用的 fact(数据最小化,也避免玩偶日后提起)
         do_memory_extract = self.cfg.extract_memory and intent.intent != "safety"
+        user_id, character = self.user_id, self.character_id
 
         def _deferred_writes() -> None:
             if do_memory_extract:
@@ -368,8 +359,7 @@ class Animon:
                     )
                 except Exception:
                     pass
-            if do_trait_extract:
-                self._auto_extract_traits()
+            self._auto_extract_traits(user_id, character)
             try:
                 milestone_cap = self.relationship_layer.check_milestone_and_capture(self)
             except Exception:
@@ -472,8 +462,6 @@ class Animon:
 
         # 重置内存中的计数器
         self._turns_this_session = 0
-        self._user_turns_since_extract = 0
-        self._extractions_since_consolidate = 0
         self.last_intent = None
         self.last_decision = None
         self.last_state_deltas = {}
@@ -490,34 +478,39 @@ class Animon:
                 print(f"    · {table:18s} 删除 {n} 条")
         print(f"  下次对话开始时,{char_name} 将从基线状态认识 {user_name}。\n")
 
-    def _auto_extract_traits(self) -> None:
-        """每 N 轮自动调一次,失败/无内容静默。"""
+    def _auto_extract_traits(self, user_id: str, character: str) -> None:
+        """按关系累计用户轮数调度;返回 None 或异常时不推进,下轮重试。"""
+        total = self.store.count_user_turns(user_id, character)
+        last_extracted, extractions = self.store.load_trait_progress(user_id, character)
+        if total - last_extracted < self.TRAIT_EXTRACT_EVERY_N:
+            return
         try:
-            result = self.trait_layer.extract_and_update(self.user_id, self.character_id)
+            result = self.trait_layer.extract_and_update(user_id, character)
         except Exception:
             return
         if result is None:
             return
         new_n, reinf_n = result
+        extractions += 1
+        self.store.save_trait_progress(user_id, character, total, extractions)
         if new_n or reinf_n:
             print(f"  [trait drift] 新增 {new_n} 条,强化 {reinf_n} 条 "
                   f"— 输入 /traits 查看")
-        # 每 N 次抽取后,触发一次整合
-        self._extractions_since_consolidate += 1
-        if self._extractions_since_consolidate >= self.TRAIT_CONSOLIDATE_EVERY_N_EXTRACTIONS:
-            self._extractions_since_consolidate = 0
-            self._auto_consolidate_traits()
+        if (extractions >= self.TRAIT_CONSOLIDATE_EVERY_N_EXTRACTIONS
+                and self._auto_consolidate_traits(user_id, character)):
+            self.store.save_trait_progress(user_id, character, total, 0)
 
-    def _auto_consolidate_traits(self) -> None:
+    def _auto_consolidate_traits(self, user_id: str, character: str) -> bool:
         """每隔一段时间自动整合语义重叠的 traits。"""
         try:
             merge_n, del_n = self.trait_layer.consolidate(
-                self.user_id, self.character_id,
+                user_id, character,
             )
         except Exception:
-            return
+            return False
         if merge_n:
             print(f"  [trait consolidate] 合并 {merge_n} 组,删除 {del_n} 条冗余")
+        return True
 
     # ==========================================================
     # P0 fixes (2026-05-19):防 LLM 编造 + 儿童安全 + 硬规则贴近用户

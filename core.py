@@ -243,6 +243,15 @@ CREATE TABLE IF NOT EXISTS turn_counters (
     PRIMARY KEY (user_id, character)
 );
 
+-- 自动 trait 抽取/整合进度;last_extracted_turn 是累计用户轮数,不是 turns.id。
+CREATE TABLE IF NOT EXISTS trait_progress (
+    user_id             TEXT NOT NULL,
+    character           TEXT NOT NULL,
+    last_extracted_turn INTEGER NOT NULL DEFAULT 0,
+    extractions_since_consolidate INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, character)
+);
+
 -- 安全事件(自伤/极端情绪识别与处置记录,见 safety_policy.py)。
 -- 数据最小化:不存用户原话,只存 rule_id + turn_id 引用;原话跟随 turns 的保留策略。
 -- 审计记录:/reset 不清除,也不进 sync。
@@ -809,6 +818,32 @@ class Store:
         self.conn.commit()
         return cur.rowcount
 
+    def load_trait_progress(self, user_id: str, character: str) -> tuple[int, int]:
+        """返回自动抽取已处理的累计用户轮数、距上次整合的成功抽取次数。"""
+        row = self.conn.execute(
+            "SELECT last_extracted_turn, extractions_since_consolidate "
+            "FROM trait_progress WHERE user_id=? AND character=?",
+            (user_id, character),
+        ).fetchone()
+        return (row["last_extracted_turn"], row["extractions_since_consolidate"]) if row else (0, 0)
+
+    def save_trait_progress(self, user_id: str, character: str,
+                            last_extracted_turn: int,
+                            extractions_since_consolidate: int) -> None:
+        self.conn.execute(
+            "INSERT INTO trait_progress(user_id, character, last_extracted_turn, "
+            "extractions_since_consolidate) VALUES (?,?,?,?) "
+            "ON CONFLICT(user_id, character) DO UPDATE SET "
+            "last_extracted_turn=excluded.last_extracted_turn, "
+            "extractions_since_consolidate=excluded.extractions_since_consolidate",
+            (user_id, character, last_extracted_turn, extractions_since_consolidate),
+        )
+        self.conn.commit()
+        self._emit("trait_progress", "upsert", user_id, character, {
+            "last_extracted_turn": last_extracted_turn,
+            "extractions_since_consolidate": extractions_since_consolidate,
+        })
+
     def count_user_turns(self, user_id: str, character: str) -> int:
         """终身 user 轮数 — 读独立计数器(只增不减),而非 COUNT(turns)。
         这样定期清除久远 turns 不会让里程碑判定/'已聊 N 轮'回退。"""
@@ -862,7 +897,7 @@ class Store:
         """
         deleted = {}
         for table in ("turns", "facts", "moods", "task_progress", "traits", "states",
-                      "turn_counters", "relationship_reflections"):
+                      "turn_counters", "relationship_reflections", "trait_progress"):
             cur = self.conn.execute(
                 f"DELETE FROM {table} WHERE user_id=? AND character=?",
                 (user_id, character),

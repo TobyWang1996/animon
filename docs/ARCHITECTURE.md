@@ -33,7 +33,11 @@
 
 ## 存储与隐私边界
 
-`users` 按用户 ID 存档案。`turns`、`facts`、`moods`、`states`、`task_progress`、`traits`、`relationship_reflections`、`turn_counters` 按用户与角色分组。
+`users` 按用户 ID 存档案。`turns`、`facts`、`moods`、`states`、`task_progress`、`traits`、`relationship_reflections`、`turn_counters`、`trait_progress` 按用户与角色分组。
+
+自动性格抽取依据累计用户轮数调度，每 10 轮尝试一次。`trait_progress` 保存上次已处理的累计轮数和距上次自动整合的成功抽取次数，重启或切换角色不清零。抽取返回 `None` 或抛异常时不推进进度，下一条真实对话重试；返回 `(0, 0)` 表示本次没有新增或强化，仍算已处理。整合抛异常时保留次数，在下一次成功抽取后再尝试。
+
+旧数据库启动时自动补建进度表；无检查点的关系从下一条真实对话开始按已有累计轮数判断，最多处理一次当前窗口，不逐批回放全部历史。`/reset` 同时清除当前关系的进度。手动 `/observe`、`/consolidate` 保持原行为，不修改自动调度进度。
 
 `safety_events` 保存类别、规则、关联 ID、处理来源及时间，不在事件字段复制原话；对应原始对话仍可存在 `turns`。`notify` 是级别标记，不代表发送通知。
 

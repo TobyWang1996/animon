@@ -33,6 +33,7 @@ class RelationshipResetTests(unittest.TestCase):
             self.store.record_task_start(user, character, "demo_task", "Demo task", "daily")
             self.store.upsert_trait(user, character, "demo_trait", "fictional trait")
             self.store.save_reflection(user, character, 10, "fictional reflection", {}, 1, 1, 10)
+            self.store.save_trait_progress(user, character, 1, 1)
             self.store.save_safety_event({
                 "event_id": user + character, "user_id": user, "character": character,
                 "level": "S1", "category": "extreme_emotion", "rule_id": "demo_rule",
@@ -49,7 +50,7 @@ class RelationshipResetTests(unittest.TestCase):
     def test_reset_clears_all_relationship_tables_including_reflections(self):
         self.store.wipe_relationship("demo_a", "mianmian")
         for table in ("turns", "facts", "moods", "states", "task_progress", "traits",
-                      "relationship_reflections", "turn_counters"):
+                      "relationship_reflections", "turn_counters", "trait_progress"):
             count = self.store.conn.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE user_id=? AND character=?",
                 ("demo_a", "mianmian"),
@@ -87,13 +88,11 @@ class RelationshipResetTests(unittest.TestCase):
     def test_confirm_resets_session_counters_and_removes_reflections(self):
         app = self.make_app()
         app._turns_this_session = 12
-        app._user_turns_since_extract = 4
-        app._extractions_since_consolidate = 3
+        app.store.save_trait_progress("demo_a", "mianmian", 10, 3)
         with patch("builtins.input", return_value="yes"), contextlib.redirect_stdout(io.StringIO()):
             app._handle_reset()
         self.assertEqual(app._turns_this_session, 0)
-        self.assertEqual(app._user_turns_since_extract, 0)
-        self.assertEqual(app._extractions_since_consolidate, 0)
+        self.assertEqual(app.store.load_trait_progress("demo_a", "mianmian"), (0, 0))
         self.assertEqual(app.store.list_reflections("demo_a", "mianmian"), [])
 
 

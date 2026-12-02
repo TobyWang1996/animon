@@ -12,7 +12,7 @@ Demo 阶段:
   - 任意自定义后端(只要实现 3 个方法)
 
 事件模型(ChangeEvent):
-  table:  turns | facts | moods | states | users | traits | task_progress
+  table:  turns | facts | moods | states | users | traits | task_progress | trait_progress
           | _wipe(整体清空哨兵,来自 /reset)
   op:     'append' | 'upsert' | 'delete' | 'prune'
   user_id, character, row(具体行)
